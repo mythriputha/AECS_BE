@@ -1,44 +1,43 @@
-from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, JSON, String
+import datetime as dt
+
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 
+# NOTE: employees, pay_level_entries, payroll_runs, payroll_run_leave,
+# payslips and rate_books mirror an existing, already-populated schema in
+# the shared "AECS" database — column names/types here match it exactly so
+# Alembic autogenerate produces no ALTERs against that data. advances,
+# contract_teachers and users are new tables added alongside it.
+
 
 class RateBook(Base):
-    """Singleton row (id=1) — every allowance/deduction rate, editable from the UI."""
+    """Versioned rate book — a new row per revision, selected by effective_from."""
 
-    __tablename__ = "rate_book"
+    __tablename__ = "rate_books"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    da_percent: Mapped[float] = mapped_column(Float, default=55)
-    hra_x: Mapped[float] = mapped_column(Float, default=30)
-    hra_y: Mapped[float] = mapped_column(Float, default=20)
-    hra_z: Mapped[float] = mapped_column(Float, default=10)
-    ta_high: Mapped[float] = mapped_column(Float, default=7200)
-    ta_mid: Mapped[float] = mapped_column(Float, default=3600)
-    ta_low: Mapped[float] = mapped_column(Float, default=1350)
-    nps_employee: Mapped[float] = mapped_column(Float, default=10)
-    nps_employer: Mapped[float] = mapped_column(Float, default=14)
-    professional_tax: Mapped[float] = mapped_column(Float, default=200)
-    contract_tds: Mapped[float] = mapped_column(Float, default=10)
-    gslis_a: Mapped[float] = mapped_column(Float, default=480)
-    gslis_b: Mapped[float] = mapped_column(Float, default=240)
-    gslis_c: Mapped[float] = mapped_column(Float, default=120)
-    gslis_d: Mapped[float] = mapped_column(Float, default=60)
-    frs_a: Mapped[float] = mapped_column(Float, default=100)
-    frs_b: Mapped[float] = mapped_column(Float, default=75)
-    frs_c: Mapped[float] = mapped_column(Float, default=50)
-    frs_d: Mapped[float] = mapped_column(Float, default=25)
-    # [{"upto": 5, "amt": 250}, ...] — slab applies to "level <= upto"
-    chss_slabs: Mapped[list] = mapped_column(JSON, default=list)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    effective_from: Mapped[dt.date] = mapped_column(Date)
+    da_percent: Mapped[int] = mapped_column(Integer)
+    hra: Mapped[dict] = mapped_column(JSON)  # {"X": 30, "Y": 20, "Z": 10}
+    ta: Mapped[dict] = mapped_column(JSON)  # {"high": 7200, "mid": 3600, "low": 1350}
+    chss: Mapped[list] = mapped_column(JSON)  # [{"upto": 5, "amt": 250}, ...]
+    gslis: Mapped[dict] = mapped_column(JSON)  # {"A": 480, "B": 240, "C": 120, "D": 60}
+    frs: Mapped[dict] = mapped_column(JSON)  # {"A": 100, "B": 75, "C": 50, "D": 25}
+    nps_employee: Mapped[int] = mapped_column(Integer)
+    nps_employer: Mapped[int] = mapped_column(Integer)
+    professional_tax: Mapped[int] = mapped_column(Integer)
+    contract_tds: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-class PayLevel(Base):
+class PayLevelEntry(Base):
     """VII CPC pay level entry point. The 40-cell matrix is derived from this at 3%/stage."""
 
-    __tablename__ = "pay_levels"
+    __tablename__ = "pay_level_entries"
 
-    level: Mapped[int] = mapped_column(Integer, primary_key=True)
+    level: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     entry_pay: Mapped[int] = mapped_column(Integer)
 
 
@@ -50,25 +49,79 @@ class Employee(Base):
     designation: Mapped[str] = mapped_column(String(80))
     level: Mapped[int] = mapped_column(Integer)
     matrix_index: Mapped[int] = mapped_column(Integer)
-    group: Mapped[str] = mapped_column(String(1))  # A / B / C / D
-    dob: Mapped[str] = mapped_column(Date)
-    doj: Mapped[str] = mapped_column(Date)
-    dor: Mapped[str] = mapped_column(Date)
-    increment_month: Mapped[str] = mapped_column(String(10))
+    dob: Mapped[dt.date] = mapped_column(Date)
+    doj: Mapped[dt.date] = mapped_column(Date)
+    dor: Mapped[dt.date] = mapped_column(Date)
+    increment_month: Mapped[str] = mapped_column(String(20))
     pan: Mapped[str] = mapped_column(String(10))
     aadhaar: Mapped[str] = mapped_column(String(20))
     pension_scheme: Mapped[str] = mapped_column(String(3))  # NPS / GPF
-    pran: Mapped[str] = mapped_column(String(30))
-    bank_account: Mapped[str] = mapped_column(String(30))
+    pran_or_gpf_no: Mapped[str] = mapped_column(String(40))
+    bank_account_no: Mapped[str] = mapped_column(String(40))
     ifsc: Mapped[str] = mapped_column(String(11))
-    city_class: Mapped[str] = mapped_column(String(1), default="X")  # X / Y / Z
-    divyang: Mapped[bool] = mapped_column(Boolean, default=False)
-    regime: Mapped[str] = mapped_column(String(3), default="new")  # old / new
-    gpf_subscription: Mapped[float] = mapped_column(Float, default=0)
-    lwp_days: Mapped[int] = mapped_column(Integer, default=0)
-    status: Mapped[str] = mapped_column(String(20), default="Active")
+    city_class: Mapped[str] = mapped_column(String(1))  # X / Y / Z
+    divyang: Mapped[bool] = mapped_column(Boolean)
+    tax_regime: Mapped[str] = mapped_column(String(3))  # old / new
+    gpf_subscription: Mapped[int] = mapped_column(Integer)
+    mobile: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(10))
 
     advances: Mapped[list["Advance"]] = relationship(back_populates="employee", cascade="all, delete-orphan")
+
+
+class PayrollRun(Base):
+    __tablename__ = "payroll_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    period: Mapped[str] = mapped_column(String(20))  # e.g. "2026-07"
+    status: Mapped[str] = mapped_column(String(20))
+    rate_book_id: Mapped[int | None] = mapped_column(ForeignKey("rate_books.id"), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class PayrollRunLeave(Base):
+    __tablename__ = "payroll_run_leave"
+    __table_args__ = (UniqueConstraint("payroll_run_id", "employee_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    payroll_run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id"))
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"))
+    lwp_days: Mapped[int] = mapped_column(Integer)
+
+
+class Payslip(Base):
+    __tablename__ = "payslips"
+    __table_args__ = (UniqueConstraint("payroll_run_id", "employee_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    payroll_run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id"))
+    employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"))
+    basic: Mapped[int] = mapped_column(Integer)
+    basic_full: Mapped[int] = mapped_column(Integer)
+    da: Mapped[int] = mapped_column(Integer)
+    hra: Mapped[int] = mapped_column(Integer)
+    ta: Mapped[int] = mapped_column(Integer)
+    gross: Mapped[int] = mapped_column(Integer)
+    earnings: Mapped[list] = mapped_column(JSON)  # [{"head": ..., "amount": ...}]
+    deductions: Mapped[list] = mapped_column(JSON)
+    total_deductions: Mapped[int] = mapped_column(Integer)
+    net: Mapped[int] = mapped_column(Integer)
+    nps: Mapped[int] = mapped_column(Integer)
+    nps_employer: Mapped[int] = mapped_column(Integer)
+    gpf: Mapped[int] = mapped_column(Integer)
+    itds: Mapped[int] = mapped_column(Integer)
+    annual_gross: Mapped[int] = mapped_column(Integer)
+    taxable: Mapped[int] = mapped_column(Integer)
+    tax: Mapped[int] = mapped_column(Integer)
+    cess: Mapped[int] = mapped_column(Integer)
+    tax_total: Mapped[int] = mapped_column(Integer)
+    lwp_days: Mapped[int] = mapped_column(Integer)
+    computed_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+# ---- Additive tables (not in the pre-existing schema) ----------------------
 
 
 class Advance(Base):
@@ -77,9 +130,9 @@ class Advance(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"))
     type: Mapped[str] = mapped_column(String(60))
-    sanctioned: Mapped[float] = mapped_column(Float)
-    outstanding: Mapped[float] = mapped_column(Float)
-    emi: Mapped[float] = mapped_column(Float)
+    sanctioned: Mapped[float] = mapped_column(Integer)
+    outstanding: Mapped[float] = mapped_column(Integer)
+    emi: Mapped[float] = mapped_column(Integer)
     paid_installments: Mapped[int] = mapped_column(Integer, default=0)
     total_installments: Mapped[int] = mapped_column(Integer)
 
@@ -93,19 +146,20 @@ class ContractTeacher(Base):
     name: Mapped[str] = mapped_column(String(120))
     subject: Mapped[str] = mapped_column(String(80))
     mode: Mapped[str] = mapped_column(String(15))  # Hourly / Consolidated
-    rate: Mapped[float] = mapped_column(Float)
-    hours: Mapped[float] = mapped_column(Float, default=0)
+    rate: Mapped[float] = mapped_column(Integer)
+    hours: Mapped[float] = mapped_column(Integer, default=0)
     leave_days: Mapped[int] = mapped_column(Integer, default=0)
     pan: Mapped[str] = mapped_column(String(10))
     bank_account: Mapped[str] = mapped_column(String(30))
 
 
-class PayrollRun(Base):
-    """One row per salary month, tracking which stage the run is at."""
-
-    __tablename__ = "payroll_runs"
+class User(Base):
+    __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    period: Mapped[str] = mapped_column(String(10), unique=True)  # e.g. "2026-07"
-    stage: Mapped[str] = mapped_column(String(20), default="leave_import")
-    # leave_import -> computed -> exceptions_reviewed -> approved -> disbursed
+    username: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(120))
+    hashed_password: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(30), default="Read only")
+    can_approve_bills: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)

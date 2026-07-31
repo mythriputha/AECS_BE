@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -8,55 +8,60 @@ class ChssSlab(BaseModel):
     amt: float
 
 
+class HraRates(BaseModel):
+    X: float
+    Y: float
+    Z: float
+
+
+class TaRates(BaseModel):
+    high: float
+    mid: float
+    low: float
+
+
+class GroupRates(BaseModel):
+    A: float
+    B: float
+    C: float
+    D: float
+
+
 class RateBookSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    id: int
+    effective_from: date
     da_percent: float
-    hra_x: float
-    hra_y: float
-    hra_z: float
-    ta_high: float
-    ta_mid: float
-    ta_low: float
+    hra: HraRates
+    ta: TaRates
+    chss: list[ChssSlab]
+    gslis: GroupRates
+    frs: GroupRates
     nps_employee: float
     nps_employer: float
     professional_tax: float
     contract_tds: float
-    gslis_a: float
-    gslis_b: float
-    gslis_c: float
-    gslis_d: float
-    frs_a: float
-    frs_b: float
-    frs_c: float
-    frs_d: float
-    chss_slabs: list[ChssSlab]
+    created_at: datetime
 
 
-class RateBookUpdate(BaseModel):
-    da_percent: float | None = None
-    hra_x: float | None = None
-    hra_y: float | None = None
-    hra_z: float | None = None
-    ta_high: float | None = None
-    ta_mid: float | None = None
-    ta_low: float | None = None
-    nps_employee: float | None = None
-    nps_employer: float | None = None
-    professional_tax: float | None = None
-    contract_tds: float | None = None
-    gslis_a: float | None = None
-    gslis_b: float | None = None
-    gslis_c: float | None = None
-    gslis_d: float | None = None
-    frs_a: float | None = None
-    frs_b: float | None = None
-    frs_c: float | None = None
-    frs_d: float | None = None
-    chss_slabs: list[ChssSlab] | None = None
+class RateBookCreate(BaseModel):
+    """Creates a new versioned rate book. Copy the current one and adjust as needed."""
+
+    effective_from: date
+    da_percent: float
+    hra: HraRates
+    ta: TaRates
+    chss: list[ChssSlab]
+    gslis: GroupRates
+    frs: GroupRates
+    nps_employee: float
+    nps_employer: float
+    professional_tax: float
+    contract_tds: float
 
 
-class PayLevelSchema(BaseModel):
+class PayLevelEntrySchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     level: int
@@ -68,7 +73,6 @@ class EmployeeBase(BaseModel):
     designation: str
     level: int
     matrix_index: int
-    group: str
     dob: date
     doj: date
     dor: date
@@ -76,14 +80,15 @@ class EmployeeBase(BaseModel):
     pan: str
     aadhaar: str
     pension_scheme: str
-    pran: str
-    bank_account: str
+    pran_or_gpf_no: str
+    bank_account_no: str
     ifsc: str
     city_class: str = "X"
     divyang: bool = False
-    regime: str = "new"
-    gpf_subscription: float = 0
-    lwp_days: int = 0
+    tax_regime: str = "new"
+    gpf_subscription: int = 0
+    mobile: str | None = None
+    email: str | None = None
     status: str = "Active"
 
 
@@ -96,7 +101,6 @@ class EmployeeUpdate(BaseModel):
     designation: str | None = None
     level: int | None = None
     matrix_index: int | None = None
-    group: str | None = None
     dob: date | None = None
     doj: date | None = None
     dor: date | None = None
@@ -104,20 +108,22 @@ class EmployeeUpdate(BaseModel):
     pan: str | None = None
     aadhaar: str | None = None
     pension_scheme: str | None = None
-    pran: str | None = None
-    bank_account: str | None = None
+    pran_or_gpf_no: str | None = None
+    bank_account_no: str | None = None
     ifsc: str | None = None
     city_class: str | None = None
     divyang: bool | None = None
-    regime: str | None = None
-    gpf_subscription: float | None = None
-    lwp_days: int | None = None
+    tax_regime: str | None = None
+    gpf_subscription: int | None = None
+    mobile: str | None = None
+    email: str | None = None
     status: str | None = None
 
 
 class EmployeeSchema(EmployeeBase):
     model_config = ConfigDict(from_attributes=True)
     id: str
+    group: str  # derived from level, not stored
 
 
 class AdvanceBase(BaseModel):
@@ -183,36 +189,70 @@ class PayrollRunSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     period: str
-    stage: str
+    status: str
+    rate_book_id: int | None
+    created_at: datetime
+    approved_at: datetime | None
+
+
+class PayrollRunLeaveEntry(BaseModel):
+    employee_id: str
+    lwp_days: int
+
+
+class PayrollRunLeaveSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    payroll_run_id: int
+    employee_id: str
+    lwp_days: int
+
+
+class UserSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    username: str
+    full_name: str
+    role: str
+    can_approve_bills: bool
+    is_active: bool
+
+
+class TokenSchema(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserSchema
 
 
 class PayComponent(BaseModel):
     head: str
-    amt: float
-
-
-class TaxProjection(BaseModel):
-    taxable: float
-    tax: float
-    cess: float
-    total: float
+    amount: float
 
 
 class PayslipSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    payroll_run_id: int
     employee_id: str
-    basic_full: float
     basic: float
+    basic_full: float
     da: float
     hra: float
     ta: float
-    earnings: list[PayComponent]
     gross: float
+    earnings: list[PayComponent]
     deductions: list[PayComponent]
     total_deductions: float
     net: float
-    nps_employee: float
+    nps: float
     nps_employer: float
     gpf: float
-    monthly_tds: float
+    itds: float
     annual_gross: float
-    tax: TaxProjection
+    taxable: float
+    tax: float
+    cess: float
+    tax_total: float
+    lwp_days: int
+    computed_at: datetime

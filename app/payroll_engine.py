@@ -1,9 +1,9 @@
-"""Pay computation ported from the AECS_FE React app (aecs-payroll-app.jsx)
-so the backend and the UI agree on how a pay slip is built."""
+"""Pay computation ported from the AECS_FE React app (aecs-payroll-app.jsx),
+shaped to match the persisted rate_books / payslips schema."""
 
 import math
 
-from app import models, schemas
+from app import models
 
 CELLS = 40
 
@@ -58,23 +58,23 @@ def group_of(level: int) -> str:
     return "D"
 
 
-def ta_rate(level: int, rates: models.RateBook) -> float:
+def ta_rate(level: int, rate_book: models.RateBook) -> float:
     if level >= 9:
-        return rates.ta_high
+        return rate_book.ta["high"]
     if level >= 3:
-        return rates.ta_mid
-    return rates.ta_low
+        return rate_book.ta["mid"]
+    return rate_book.ta["low"]
 
 
-def chss_rate(level: int, rates: models.RateBook) -> float:
-    slabs = sorted(rates.chss_slabs, key=lambda s: s["upto"])
+def chss_rate(level: int, rate_book: models.RateBook) -> float:
+    slabs = sorted(rate_book.chss, key=lambda s: s["upto"])
     for slab in slabs:
         if level <= slab["upto"]:
             return slab["amt"]
     return slabs[-1]["amt"] if slabs else 0
 
 
-def compute_tax(gross_annual: float, regime: str, chapter_via: float = 0, exemptions: float = 0) -> schemas.TaxProjection:
+def compute_tax(gross_annual: float, regime: str, chapter_via: float = 0, exemptions: float = 0) -> dict:
     rule = TAX_RULES[regime]
     taxable = max(
         0.0,
@@ -91,85 +91,86 @@ def compute_tax(gross_annual: float, regime: str, chapter_via: float = 0, exempt
     if taxable <= rule["rebate_limit"]:
         tax = max(0.0, tax - rule["rebate_max"])
     cess = tax * rule["cess"] / 100
-    return schemas.TaxProjection(taxable=round(taxable), tax=round(tax), cess=round(cess), total=round(tax + cess))
+    return {"taxable": round(taxable), "tax": round(tax), "cess": round(cess), "total": round(tax + cess)}
 
 
 def compute_pay(
     employee: models.Employee,
-    rates: models.RateBook,
+    rate_book: models.RateBook,
     matrix: dict[int, list[int]],
+    lwp_days: int = 0,
     advance_emi_total: float = 0,
-) -> schemas.PayslipSchema:
+) -> dict:
+    """Returns a dict shaped exactly like a `payslips` row (minus run/employee ids)."""
     days_in_month = 30
     basic_full = basic_of(matrix, employee.level, employee.matrix_index)
-    factor = (days_in_month - (employee.lwp_days or 0)) / days_in_month
+    factor = (days_in_month - (lwp_days or 0)) / days_in_month
 
     basic = round(basic_full * factor)
-    da = round(basic * rates.da_percent / 100)
-    hra_pct = {"X": rates.hra_x, "Y": rates.hra_y, "Z": rates.hra_z}[employee.city_class]
+    da = round(basic * rate_book.da_percent / 100)
+    hra_pct = rate_book.hra[employee.city_class]
     hra = round(basic * hra_pct / 100)
-    ta_base = ta_rate(employee.level, rates) * (2 if employee.divyang else 1)
-    ta = round(ta_base + ta_base * rates.da_percent / 100)
+    ta_base = ta_rate(employee.level, rate_book) * (2 if employee.divyang else 1)
+    ta = round(ta_base + ta_base * rate_book.da_percent / 100)
 
     earnings = [
-        schemas.PayComponent(head="Basic Pay", amt=basic),
-        schemas.PayComponent(head=f"Dearness Allowance @ {rates.da_percent}%", amt=da),
-        schemas.PayComponent(head=f"HRA @ {hra_pct}% (Class {employee.city_class})", amt=hra),
-        schemas.PayComponent(
-            head="Transport Allowance (double — divyang)" if employee.divyang else "Transport Allowance",
-            amt=ta,
-        ),
+        {"head": "Basic Pay", "amount": basic},
+        {"head": f"Dearness Allowance @ {rate_book.da_percent}%", "amount": da},
+        {"head": f"HRA @ {hra_pct}% (Class {employee.city_class})", "amount": hra},
+        {"head": "Transport Allowance (double — divyang)" if employee.divyang else "Transport Allowance", "amount": ta},
     ]
-    gross = sum(e.amt for e in earnings)
+    gross = sum(e["amount"] for e in earnings)
 
-    nps = round((basic + da) * rates.nps_employee / 100) if employee.pension_scheme == "NPS" else 0
-    nps_employer = round((basic + da) * rates.nps_employer / 100) if employee.pension_scheme == "NPS" else 0
+    nps = round((basic + da) * rate_book.nps_employee / 100) if employee.pension_scheme == "NPS" else 0
+    nps_employer = round((basic + da) * rate_book.nps_employer / 100) if employee.pension_scheme == "NPS" else 0
     gpf = employee.gpf_subscription if employee.pension_scheme == "GPF" else 0
-    chss = chss_rate(employee.level, rates)
-    group_gslis = {"A": rates.gslis_a, "B": rates.gslis_b, "C": rates.gslis_c, "D": rates.gslis_d}
-    group_frs = {"A": rates.frs_a, "B": rates.frs_b, "C": rates.frs_c, "D": rates.frs_d}
-    gslis = group_gslis[employee.group]
-    frs = group_frs[employee.group]
-    ptax = rates.professional_tax
+    chss = chss_rate(employee.level, rate_book)
+    group = group_of(employee.level)
+    gslis = rate_book.gslis[group]
+    frs = rate_book.frs[group]
+    ptax = rate_book.professional_tax
 
     annual_gross = gross * 12
-    chapter_via = 150_000 if employee.regime == "old" else 0
-    exemptions = hra * 12 * 0.6 if employee.regime == "old" else 0
-    tax_calc = compute_tax(annual_gross, employee.regime, chapter_via, exemptions)
-    monthly_tds = round(tax_calc.total / 12)
+    chapter_via = 150_000 if employee.tax_regime == "old" else 0
+    exemptions = hra * 12 * 0.6 if employee.tax_regime == "old" else 0
+    tax_calc = compute_tax(annual_gross, employee.tax_regime, chapter_via, exemptions)
+    itds = round(tax_calc["total"] / 12)
 
     deductions = []
     if nps:
-        deductions.append(schemas.PayComponent(head="NPS — employee contribution", amt=nps))
+        deductions.append({"head": "NPS — employee contribution", "amount": nps})
     if gpf:
-        deductions.append(schemas.PayComponent(head="GPF subscription", amt=gpf))
+        deductions.append({"head": "GPF subscription", "amount": gpf})
     deductions += [
-        schemas.PayComponent(head="CHSS", amt=chss),
-        schemas.PayComponent(head="GSLIS", amt=gslis),
-        schemas.PayComponent(head="FRS", amt=frs),
-        schemas.PayComponent(head="Professional Tax", amt=ptax),
-        schemas.PayComponent(head="Income Tax (TDS)", amt=monthly_tds),
+        {"head": "CHSS", "amount": chss},
+        {"head": "GSLIS", "amount": gslis},
+        {"head": "FRS", "amount": frs},
+        {"head": "Professional Tax", "amount": ptax},
+        {"head": "Income Tax (TDS)", "amount": itds},
     ]
     if advance_emi_total:
-        deductions.append(schemas.PayComponent(head="Advance recovery", amt=advance_emi_total))
-    total_ded = sum(d.amt for d in deductions)
+        deductions.append({"head": "Advance recovery", "amount": advance_emi_total})
+    total_deductions = sum(d["amount"] for d in deductions)
 
-    return schemas.PayslipSchema(
-        employee_id=employee.id,
-        basic_full=basic_full,
-        basic=basic,
-        da=da,
-        hra=hra,
-        ta=ta,
-        earnings=earnings,
-        gross=gross,
-        deductions=deductions,
-        total_deductions=total_ded,
-        net=gross - total_ded,
-        nps_employee=nps,
-        nps_employer=nps_employer,
-        gpf=gpf,
-        monthly_tds=monthly_tds,
-        annual_gross=annual_gross,
-        tax=tax_calc,
-    )
+    return {
+        "basic": basic,
+        "basic_full": basic_full,
+        "da": da,
+        "hra": hra,
+        "ta": ta,
+        "gross": gross,
+        "earnings": earnings,
+        "deductions": deductions,
+        "total_deductions": total_deductions,
+        "net": gross - total_deductions,
+        "nps": nps,
+        "nps_employer": nps_employer,
+        "gpf": gpf,
+        "itds": itds,
+        "annual_gross": annual_gross,
+        "taxable": tax_calc["taxable"],
+        "tax": tax_calc["tax"],
+        "cess": tax_calc["cess"],
+        "tax_total": tax_calc["total"],
+        "lwp_days": lwp_days,
+    }

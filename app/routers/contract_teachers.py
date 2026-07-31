@@ -3,10 +3,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.auth import get_current_user
 from app.database import get_db
-from app.deps import get_rate_book
+from app.deps import get_current_rate_book
 
-router = APIRouter(prefix="/api/contract-teachers", tags=["contract-teachers"])
+router = APIRouter(prefix="/api/contract-teachers", tags=["contract-teachers"], dependencies=[Depends(get_current_user)])
 
 
 def _pay(c: models.ContractTeacher, contract_tds: float) -> dict:
@@ -16,7 +17,7 @@ def _pay(c: models.ContractTeacher, contract_tds: float) -> dict:
 
 
 @router.get("")
-def list_contract_teachers(db: Session = Depends(get_db), rates=Depends(get_rate_book)):
+def list_contract_teachers(db: Session = Depends(get_db), rates=Depends(get_current_rate_book)):
     teachers = db.scalars(select(models.ContractTeacher)).all()
     return [
         {**schemas.ContractTeacherSchema.model_validate(t).model_dump(), **_pay(t, rates.contract_tds)}
